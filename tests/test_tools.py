@@ -4754,8 +4754,11 @@ async def test_list_named_locations_without_id_reports_has_more():
         (await mcp.call_tool("graph_list_named_locations", {"max_results": 2}))[0][0].text
     )
 
+    # The fake ignores $top and returns 3 rows for a page of 2: the third row
+    # must stay reachable, so the token continues inside the source page
+    # (PRD-22886) instead of jumping to Graph's next page and dropping it.
     assert result["has_more"] is True
-    assert result["next_page_token"] == "page2"
+    assert result["next_page_token"].startswith("mbcut1:")
     assert len(result["named_locations"]) == 2
 
 

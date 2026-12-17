@@ -5,7 +5,14 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from .._json import dump_json_capped
+from .._json import (
+    InvalidPageToken,
+    decode_cursor,
+    dump_json_capped,
+    encode_cursor,
+    error_envelope,
+    paged_json,
+)
 from ..api_client import GraphClient, GraphError
 from ._common import NO_TOKEN, skiptoken
 
@@ -71,7 +78,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
         A named location is either an IP range set (location_type="ip", has
         ipRanges/isTrusted) or a country/region set (location_type="country",
         has countriesAndRegions). When location_id is omitted and has_more is
-        true, call again with next_page_token for the rest.
+        true (long results come in parts), call again with next_page_token.
         """
         client = client_factory()
         if client is None:
@@ -85,21 +92,25 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
                 return dump_json_capped(_shape_location(result))
 
             capped = max(1, min(max_results, _HARD_CAP_MAX_RESULTS))
-            params: dict = {"$top": str(capped)}
-            if page_token:
-                params["$skiptoken"] = page_token
+            try:
+                src_token, offset, size = decode_cursor(page_token, capped)
+            except InvalidPageToken as e:
+                return e.to_envelope()
+            params: dict = {"$top": str(size)}
+            if src_token:
+                params["$skiptoken"] = src_token
             result = await client.get(
                 "/identity/conditionalAccess/namedLocations", params=params
             )
-            locations = [_shape_location(loc) for loc in result.get("value", [])[:capped]]
+            locations = [_shape_location(loc) for loc in result.get("value", [])]
             next_token = skiptoken(result.get("@odata.nextLink"))
-            return dump_json_capped(
-                {
-                    "count": len(locations),
-                    "named_locations": locations,
-                    "has_more": next_token is not None,
-                    "next_page_token": next_token,
-                }
+            return paged_json(
+                "named_locations",
+                locations,
+                offset=offset,
+                limit=capped,
+                next_token=next_token,
+                cursor_for=lambda o: encode_cursor(src_token, o, size),
             )
         except GraphError as e:
             return e.to_envelope()
