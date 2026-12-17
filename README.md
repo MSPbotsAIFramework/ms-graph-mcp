@@ -246,6 +246,12 @@ the yaml file ever disagree.
 
 > `Calendars.ReadWrite` / `Calendars.ReadWrite.Shared` cover all 4 calendar tools: the former is read/write of one's own mailbox calendar (including `getSchedule` free/busy), and the latter is for "operating on someone else's calendar" - under delegated mode it can only work when the target calendar has been shared/delegated to the signed-in admin, which is the normal entry point in MSP scenarios. `Calendars.Read` / `Calendars.Read.Shared` are strict subsets of them and are not requested again. App-only (`ms-graph-app`) has no such restriction: the application permission `Calendars.ReadWrite` directly covers the calendar of **every** mailbox in the tenant, and customers should be clear about this before granting it.
 
+## Long results
+
+List tools return at most about 20,000 characters per call. When a page of results is longer than that, the tool returns as many items as fit and says so: `truncated` is `true`, `count` is the number of items actually returned, `original_count` is the size of the page, `has_more` is `true`, and `next_page_token` continues right after the last item returned. Call the tool again with the same filters and that `next_page_token` until `has_more` is `false`; every item comes back exactly once, in order. A result that fits looks exactly as before.
+
+The cut-and-continue token starts with `mbcut1:` and is opaque; a damaged one returns the error code `invalid_page_token`. Continuing a cut page re-reads the same Graph page, so if the directory changes between two calls an item can repeat or be missed (the same consistency Graph paging gives). A list tool without a `next_page_token` that is cut sets `truncated` and a `note` asking you to narrow the request.
+
 ## Typical Workflows
 
 Onboarding:

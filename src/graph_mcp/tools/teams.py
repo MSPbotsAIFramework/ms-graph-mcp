@@ -7,7 +7,14 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from .._json import dump_json_capped, error_envelope
+from .._json import (
+    InvalidPageToken,
+    decode_cursor,
+    dump_json_capped,
+    encode_cursor,
+    error_envelope,
+    paged_json,
+)
 from ..api_client import GraphClient, GraphError
 from ._common import NO_TOKEN, missing_scope_error, odata_quote, skiptoken
 
@@ -151,8 +158,8 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
     ) -> str:
         """Find a Microsoft Teams team by name prefix or by a user's membership.
 
-        One page per call, same pagination contract as graph_list_groups:
-        has_more=true means call again with next_page_token. Needs
+        Same pagination as graph_list_groups: has_more=true (long results
+        come in parts) means call again with next_page_token. Needs
         Team.ReadBasic.All -- a tenant that has not consented yet gets a
         structured error naming that scope, not a generic 403 (PRD-22034).
         """
@@ -184,24 +191,25 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
                     t for t in teams if (t.get("displayName") or "").lower().startswith(prefix)
                 ]
             offset = _decode_offset(page_token)
-            page = teams[offset : offset + page_size]
-            next_offset = offset + page_size
-            has_more = next_offset < len(teams)
-            return dump_json_capped(
-                {
-                    "count": len(page),
-                    "teams": page,
-                    "has_more": has_more,
-                    "next_page_token": str(next_offset) if has_more else None,
-                }
+            return paged_json(
+                "teams",
+                teams,
+                offset=offset,
+                limit=page_size,
+                next_token=None,
+                cursor_for=str,
             )
 
         params: dict = {
             "$select": _TEAM_SELECT,
-            "$top": str(min(page_size, _GRAPH_TOP_MAX)),
         }
-        if page_token:
-            params["$skiptoken"] = page_token
+        try:
+            src_token, offset, size = decode_cursor(page_token, min(page_size, _GRAPH_TOP_MAX))
+        except InvalidPageToken as e:
+            return e.to_envelope()
+        params["$top"] = str(size)
+        if src_token:
+            params["$skiptoken"] = src_token
         if name_prefix:
             params["$filter"] = f"startswith(displayName,'{odata_quote(name_prefix)}')"
 
@@ -212,13 +220,13 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
 
         teams = result.get("value", []) if isinstance(result, dict) else []
         next_token = skiptoken(result.get("@odata.nextLink")) if isinstance(result, dict) else None
-        return dump_json_capped(
-            {
-                "count": len(teams),
-                "teams": teams,
-                "has_more": next_token is not None,
-                "next_page_token": next_token,
-            }
+        return paged_json(
+            "teams",
+            teams,
+            offset=offset,
+            limit=page_size,
+            next_token=next_token,
+            cursor_for=lambda o: encode_cursor(src_token, o, size),
         )
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True))

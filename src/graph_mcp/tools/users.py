@@ -6,7 +6,14 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from .._json import dump_json_capped, error_envelope
+from .._json import (
+    InvalidPageToken,
+    decode_cursor,
+    dump_json_capped,
+    encode_cursor,
+    error_envelope,
+    paged_json,
+)
 from ..api_client import DEFAULT_BASE_URL, GraphClient, GraphError
 from ._common import NO_TOKEN, odata_quote, skiptoken, verified_domains
 
@@ -199,8 +206,8 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
         id/UPN — graph_check_user_exists needs an exact UPN or mail, so it
         can't answer "who is called Alice?". Returns displayName,
         userPrincipalName, mail, accountEnabled, jobTitle, department. When
-        has_more is true, call again with next_page_token for the next page
-        (one Graph page per call now — PRD-20393).
+        has_more is true (long results come in parts), call again with
+        next_page_token.
         """
         client = client_factory()
         if client is None:
@@ -209,10 +216,14 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
         max_results = max(1, min(max_results, _HARD_CAP_MAX_RESULTS))
         params: dict = {
             "$select": _USER_LIST_SELECT,
-            "$top": str(min(max_results, _GRAPH_TOP_MAX)),
         }
-        if page_token:
-            params["$skiptoken"] = page_token
+        try:
+            src_token, offset, size = decode_cursor(page_token, min(max_results, _GRAPH_TOP_MAX))
+        except InvalidPageToken as e:
+            return e.to_envelope()
+        params["$top"] = str(size)
+        if src_token:
+            params["$skiptoken"] = src_token
         clauses: list[str] = []
         if display_name:
             quoted = odata_quote(display_name)
@@ -227,15 +238,15 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
 
         try:
             result = await client.get("/users", params=params)
-            users = result.get("value", [])[:max_results]
+            users = result.get("value", [])
             next_token = skiptoken(result.get("@odata.nextLink"))
-            return dump_json_capped(
-                {
-                    "count": len(users),
-                    "users": users,
-                    "has_more": next_token is not None,
-                    "next_page_token": next_token,
-                }
+            return paged_json(
+                "users",
+                users,
+                offset=offset,
+                limit=max_results,
+                next_token=next_token,
+                cursor_for=lambda o: encode_cursor(src_token, o, size),
             )
         except GraphError as e:
             return e.to_envelope()

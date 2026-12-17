@@ -6,7 +6,14 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from .._json import dump_json_capped
+from .._json import (
+    InvalidPageToken,
+    decode_cursor,
+    dump_json_capped,
+    encode_cursor,
+    error_envelope,
+    paged_json,
+)
 from ..api_client import GraphClient, GraphError
 from ._common import NO_TOKEN, skiptoken
 
@@ -74,8 +81,8 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
         secret expires (PRD-21582).
 
         Each secret carries a computed days_until_expiry (negative once
-        already expired) so the caller does not parse dates itself. One
-        Graph page per call; when has_more is true, call again with
+        already expired) so the caller need not parse dates. When
+        has_more is true (long results come in parts), call again with
         next_page_token. Read-only: never creates, rotates, or deletes a
         secret or an application.
         """
@@ -86,24 +93,28 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
         max_results = max(1, min(max_results, _HARD_CAP_MAX_RESULTS))
         params: dict = {
             "$select": _APPLICATION_SELECT,
-            "$top": str(min(max_results, _GRAPH_TOP_MAX)),
         }
-        if page_token:
-            params["$skiptoken"] = page_token
+        try:
+            src_token, offset, size = decode_cursor(page_token, min(max_results, _GRAPH_TOP_MAX))
+        except InvalidPageToken as e:
+            return e.to_envelope()
+        params["$top"] = str(size)
+        if src_token:
+            params["$skiptoken"] = src_token
 
         try:
             result = await client.get("/applications", params=params)
-            raw_apps = result.get("value", [])[:max_results]
+            raw_apps = result.get("value", [])
             now = datetime.now(UTC)
             applications = [_map_application(a, now) for a in raw_apps]
             next_token = skiptoken(result.get("@odata.nextLink"))
-            return dump_json_capped(
-                {
-                    "count": len(applications),
-                    "applications": applications,
-                    "has_more": next_token is not None,
-                    "next_page_token": next_token,
-                }
+            return paged_json(
+                "applications",
+                applications,
+                offset=offset,
+                limit=max_results,
+                next_token=next_token,
+                cursor_for=lambda o: encode_cursor(src_token, o, size),
             )
         except GraphError as e:
             return e.to_envelope()

@@ -5,7 +5,14 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from .._json import dump_json_capped, error_envelope
+from .._json import (
+    InvalidPageToken,
+    decode_cursor,
+    dump_json_capped,
+    encode_cursor,
+    error_envelope,
+    paged_json,
+)
 from ..api_client import GraphClient, GraphError
 from ._common import NO_TOKEN, odata_quote, skiptoken
 
@@ -139,8 +146,8 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
         Graph/Exchange/AD. Each entry has groupTypes, mailEnabled,
         isAssignableToRole (true if it can carry admin roles; null for
         ordinary groups) and sync_source ("on-premises" or "cloud").
-        has_more=true: call again with next_page_token (one Graph page per
-        call).
+        has_more=true: call again with next_page_token (long results come
+        in parts).
         """
         client = client_factory()
         if client is None:
@@ -152,10 +159,14 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
                 "id,displayName,groupTypes,securityEnabled,mailEnabled,"
                 "onPremisesSyncEnabled,isAssignableToRole"
             ),
-            "$top": str(min(max_results, _GRAPH_TOP_MAX)),
         }
-        if page_token:
-            params["$skiptoken"] = page_token
+        try:
+            src_token, offset, size = decode_cursor(page_token, min(max_results, _GRAPH_TOP_MAX))
+        except InvalidPageToken as e:
+            return e.to_envelope()
+        params["$top"] = str(size)
+        if src_token:
+            params["$skiptoken"] = src_token
 
         try:
             # /memberOf is polymorphic (groups, directoryRoles, administrative
@@ -176,14 +187,14 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
                 )
                 groups.append(obj)
             next_token = skiptoken(result.get("@odata.nextLink"))
-            return dump_json_capped(
-                {
-                    "user_id": user_id,
-                    "count": len(groups),
-                    "groups": groups,
-                    "has_more": next_token is not None,
-                    "next_page_token": next_token,
-                }
+            return paged_json(
+                "groups",
+                groups,
+                offset=offset,
+                limit=max_results,
+                next_token=next_token,
+                cursor_for=lambda o: encode_cursor(src_token, o, size),
+                base={"user_id": user_id},
             )
         except GraphError as e:
             return e.to_envelope()
@@ -213,7 +224,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
         Each entry has isAssignableToRole (true for role-assignable groups,
         null for ordinary groups, PRD-21676) and sync_source ("on-premises"
         for AD-synced groups, else "cloud"). has_more=true: call again with
-        next_page_token (one Graph page per call — PRD-20393).
+        next_page_token (long results come in parts).
         """
         client = client_factory()
         if client is None:
@@ -225,10 +236,14 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
                 "id,displayName,groupTypes,securityEnabled,mailEnabled,"
                 "onPremisesSyncEnabled,isAssignableToRole"
             ),
-            "$top": str(min(max_results, _GRAPH_TOP_MAX)),
         }
-        if page_token:
-            params["$skiptoken"] = page_token
+        try:
+            src_token, offset, size = decode_cursor(page_token, min(max_results, _GRAPH_TOP_MAX))
+        except InvalidPageToken as e:
+            return e.to_envelope()
+        params["$top"] = str(size)
+        if src_token:
+            params["$skiptoken"] = src_token
         if display_name:
             quoted = odata_quote(display_name)
             if exact:
@@ -238,19 +253,19 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
 
         try:
             result = await client.get("/groups", params=params)
-            groups = result.get("value", [])[:max_results]
+            groups = result.get("value", [])
             for group in groups:
                 group["sync_source"] = (
                     "on-premises" if group.get("onPremisesSyncEnabled") else "cloud"
                 )
             next_token = skiptoken(result.get("@odata.nextLink"))
-            return dump_json_capped(
-                {
-                    "count": len(groups),
-                    "groups": groups,
-                    "has_more": next_token is not None,
-                    "next_page_token": next_token,
-                }
+            return paged_json(
+                "groups",
+                groups,
+                offset=offset,
+                limit=max_results,
+                next_token=next_token,
+                cursor_for=lambda o: encode_cursor(src_token, o, size),
             )
         except GraphError as e:
             return e.to_envelope()
@@ -424,8 +439,8 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
         """List a group's direct members, one page at a time.
 
         Members can be users, nested groups, devices or service principals
-        (see member_type). When has_more is true, call again with
-        next_page_token to get the next page.
+        (see member_type). When has_more is true (long results come in
+        parts), call again with next_page_token.
         """
         client = client_factory()
         if client is None:
@@ -434,26 +449,30 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
         max_results = max(1, min(max_results, _HARD_CAP_MAX_RESULTS))
         params: dict = {
             "$select": "id,displayName,userPrincipalName,mail,accountEnabled",
-            "$top": str(max_results),
         }
-        if page_token:
-            params["$skiptoken"] = page_token
+        try:
+            src_token, offset, size = decode_cursor(page_token, max_results)
+        except InvalidPageToken as e:
+            return e.to_envelope()
+        params["$top"] = str(size)
+        if src_token:
+            params["$skiptoken"] = src_token
 
         try:
             result = await client.get(f"/groups/{group_id}/members", params=params)
             members = []
-            for m in result.get("value", [])[:max_results]:
+            for m in result.get("value", []):
                 odata_type = m.pop("@odata.type", "") or ""
                 members.append({**m, "member_type": odata_type.removeprefix("#microsoft.graph.")})
             next_token = skiptoken(result.get("@odata.nextLink"))
-            return dump_json_capped(
-                {
-                    "group_id": group_id,
-                    "count": len(members),
-                    "members": members,
-                    "has_more": next_token is not None,
-                    "next_page_token": next_token,
-                }
+            return paged_json(
+                "members",
+                members,
+                offset=offset,
+                limit=max_results,
+                next_token=next_token,
+                cursor_for=lambda o: encode_cursor(src_token, o, size),
+                base={"group_id": group_id},
             )
         except GraphError as e:
             return e.to_envelope()
