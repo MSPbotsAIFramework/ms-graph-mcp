@@ -269,3 +269,31 @@ graph_send_channel_message:
     (PRD-22035). Posting is governed by channel membership, not by an admin
     role, so no GDAP role is listed: a partner admin acting through GDAP is
     normally not a member of the customer''s channels and cannot post.'
+
+graph_list_devices:
+  roles: null
+  note: "Read-only. GDAP role not verified for devices."
+
+graph_list_organizations:
+  roles: null
+  note: "Read-only. GDAP role not verified for organization."
+
+graph_list_directory_roles:
+  roles: null
+  note: "Read-only. GDAP role not verified for directoryRoles."
+
+graph_list_directory_role_templates:
+  roles: null
+  note: "Read-only. GDAP role not verified for directoryRoleTemplates."
+
+graph_list_service_principals:
+  roles: null
+  note: "Read-only. GDAP role not verified for servicePrincipals."
+
+graph_list_organization_contacts:
+  roles: null
+  note: "Read-only. GDAP role not verified for contacts."
+
+graph_list_administrative_units:
+  roles: null
+  note: "Read-only. GDAP role not verified for directory/administrativeUnits."
