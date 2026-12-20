@@ -149,11 +149,4 @@ def create_mcp_server(settings: Settings) -> FastMCP:
     service_principals.register(mcp, client_factory)
     teams.register(mcp, client_factory)
 
-    from .tools import directory
-    directory.register(mcp, client_factory)
-    for tool in mcp._tool_manager.list_tools():
-        category = tool.fn.__module__.rsplit(".", 1)[-1]
-        tool.meta = {"category": category, "tags": ["graph", category], **(tool.meta or {})}
-        if tool.annotations.readOnlyHint is True:
-            tool.annotations.destructiveHint = False
     return mcp

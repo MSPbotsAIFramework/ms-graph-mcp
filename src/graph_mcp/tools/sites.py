@@ -564,7 +564,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
         except GraphError as e:
             return e.to_envelope()
 
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True))
+    @mcp.tool(annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True))
     async def graph_delete_file(
         drive_id: Annotated[str, Field(description="Document library's drive id.")],
         item_id: Annotated[
