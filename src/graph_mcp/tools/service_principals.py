@@ -25,7 +25,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .._json import dump_json_capped, error_envelope
-from ..api_client import GraphClient, GraphError
+from ..api_client import GraphClient, GraphError, _classify
 from ._common import NO_TOKEN, odata_quote
 
 _DEFAULT_DISPLAY_NAME = "MSPbots MCP - Temporary Password"
@@ -139,10 +139,27 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
             if start_date_time is not None:
                 password_credential["startDateTime"] = start_date_time
 
-            added = await client.post(
-                f"/servicePrincipals/{service_principal_id}/addPassword",
-                {"passwordCredential": password_credential},
-            )
+            try:
+                added = await client.post(
+                    f"/servicePrincipals/{service_principal_id}/addPassword",
+                    {"passwordCredential": password_credential},
+                )
+            except GraphError as step2_err:
+                state = "was created by this call" if created else "already existed"
+                return error_envelope(
+                    "upstream_error" if step2_err.outcome_unknown else _classify(
+                        step2_err.status_code
+                    )[0],
+                    f"Step 1 succeeded: the service principal {service_principal_id} "
+                    f"(app_id {app_id}) {state}; do not create it again. Step 2 "
+                    f"(adding the password) failed: {step2_err.message}",
+                    step2_err.retryable,
+                    extra={
+                        "service_principal_id": service_principal_id,
+                        "created": created,
+                        "failed_step": "add_password",
+                    },
+                )
             payload = added if isinstance(added, dict) else {}
             return dump_json_capped(
                 {

@@ -308,7 +308,12 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
                 )
             except GraphError as e:
                 failed.append(
-                    {"name": item.get("name"), "graph_status": e.status_code, "error": e.message}
+                    {
+                        "name": item.get("name"),
+                        "graph_status": e.status_code,
+                        "error": e.message,
+                        **e.item_extra(),
+                    }
                 )
                 continue
             moved.append(item.get("name"))
@@ -336,7 +341,12 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
                 )
                 share = {"status": "shared", "email": email}
         except GraphError as e:
-            share = {"status": "failed", "graph_status": e.status_code, "error": e.message}
+            share = {
+                "status": "failed",
+                "graph_status": e.status_code,
+                "error": e.message,
+                **e.item_extra(),
+            }
 
         status = "completed" if not failed and share["status"] != "failed" else "partial"
         return dump_json_capped(

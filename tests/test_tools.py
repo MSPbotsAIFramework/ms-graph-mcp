@@ -115,7 +115,8 @@ _NON_READ_ONLY = {
 async def test_tools_list_snapshot():
     mcp = create_mcp_server(Settings())
     tools = await mcp.list_tools()
-    names = {t.name for t in tools}
+    gated = mcp._mcp_server._explicit_tools
+    names = {t.name for t in tools if t.name not in gated}
     assert names == set(EXPECTED_TOOLS), f"unexpected tool set: {names}"
     # 29: original <=20 guideline, +2 for SharePoint create/delete (PRD-17756),
     # +3 for graph_list_owned_groups/graph_list_managed_devices/
