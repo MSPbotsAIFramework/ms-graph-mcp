@@ -67,12 +67,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
                     results.append({"group_id": group_id, "status": "already_member"})
                 else:
                     results.append(
-                        {
-                            "group_id": group_id,
-                            "status": "error",
-                            "detail": e.message,
-                            **e.item_extra(),
-                        }
+                        {"group_id": group_id, "status": "error", "detail": e.message}
                     )
 
         return dump_json_capped({"user_id": user_id, "results": results})
@@ -389,12 +384,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], GraphClient | None]) -> 
                     results.append({"group_id": group_id, "status": "not_a_member"})
                 else:
                     results.append(
-                        {
-                            "group_id": group_id,
-                            "status": "error",
-                            "detail": e.message,
-                            **e.item_extra(),
-                        }
+                        {"group_id": group_id, "status": "error", "detail": e.message}
                     )
 
         return dump_json_capped({"user_id": user_id, "results": results})
