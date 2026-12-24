@@ -50,6 +50,10 @@ WITHHELD_PROPS: frozenset[str] = frozenset(
         "@microsoft.graph.downloadurl", "@content.downloadurl", "@microsoft.graph.tempauthurl",
         "downloadurl", "tempauthurl", "uploadurl", "sasuri", "sasurl", "azurestorageuri",
         "uploadstatesasuri", "link", "sharinglink", "sharedlink",
+        # QA return: remote-session links, workspace keys, tickets, QR codes, unlock codes
+        "remoteassistancesessionurl", "azureoperationalinsightsworkspacekey", "kerberosticket",
+        "standardqrcode", "temporaryqrcode", "macosunlockcode", "activationlockbypasscode",
+        "transportkey",
     }
 )
 
@@ -73,6 +77,10 @@ WITHHELD_PATTERN: re.Pattern[str] = re.compile(
     | (cost|billing|hourly)_?(rates?|cost)$
     | remote[_.\- ]?(login|logon|connection|desktop|session)
     | deep_?link
+    | (workspace|transport)_?key$
+    | (kerberos|session)_?(ticket|url)$
+    | qr_?code$                             # standardQRCode, temporaryQRCode (not ...LifetimeInDays)
+    | (unlock|bypass)_?code$
     | (download|upload|tempauth|sas)_?(url|uri)$
     | ^@(microsoft\.graph|content)\.(downloadurl|tempauthurl|sourceurl)$
     """,
