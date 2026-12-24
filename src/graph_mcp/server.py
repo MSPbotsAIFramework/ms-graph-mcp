@@ -149,4 +149,8 @@ def create_mcp_server(settings: Settings) -> FastMCP:
     service_principals.register(mcp, client_factory)
     teams.register(mcp, client_factory)
 
+    from .tools import graph_catalog
+
+    graph_catalog.register(mcp, settings)
+
     return mcp

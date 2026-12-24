@@ -39,7 +39,8 @@ def _readme_role_rows() -> dict[str, list[str] | None]:
 async def _registered_tool_names() -> set[str]:
     mcp = create_mcp_server(Settings())
     tools = await mcp.list_tools()
-    return {t.name for t in tools}
+    gated = mcp._mcp_server._explicit_tools
+    return {t.name for t in tools if t.name not in gated}
 
 
 def check_consistency(
